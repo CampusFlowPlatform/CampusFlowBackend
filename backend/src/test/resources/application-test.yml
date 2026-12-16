@@ -1,0 +1,18 @@
+spring:
+  flyway:
+    locations: classpath:db/migration
+  datasource:
+    url: jdbc:h2:mem:campusflow;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+campusflow:
+  demo-enabled: true
+  simulation-enabled: false
+  checkin:
+    mqtt:
+      enabled: false
+debug: false
+logging:
+  level:
+    root: WARN
+    org.springframework: WARN

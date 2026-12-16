@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+.idea/
+.vscode/
+*.log
+.env
+.env.local
+backend/data/
+.worktrees/
+
+.cache/
