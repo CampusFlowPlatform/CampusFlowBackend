@@ -116,11 +116,37 @@ public class StudyPreferenceModel {
         return decode(content, reviews);
     }
 
-    // 先去掉凭据、联系方式、位置等敏感片段，再限制单条输入长度。
+    // 只发送固定环境特征，不拼接用户原文；无法识别时仅保留评分。
+    private static final java.util.regex.Pattern STUDY_FEATURE = java.util.regex.Pattern.compile(
+        "非常吵|不够安静|不太安静|不拥挤|不宽敞|不太冷|不太热|不太吵|不吵|不安静|很吵|太吵|嘈杂|安静|噪声大|噪音大|隔音差|"
+        + "没有插座|找不到插座|插座少|插座不够|插座多|有插座|不能充电|可以充电|"
+        + "没座位|没有座位|座位少|座位充足|空位多|人少|人多|拥挤|宽敞|"
+        + "网络稳定性很差|网络稳定性差|网络不稳定|网络差|网速慢|网络稳定|没有空调|有空调|空调太冷|太冷|太热|闷热");
+
     static String sanitize(String text) {
-        var safe = text.replaceAll("(?i)(账号|学号|密码|微信|电话|姓名|地址|位置|设备|经纬度|邮箱|token|password)[^，。；,;\\n]*", "＊")
-            .replaceAll("[a-zA-Z0-9_.@:+%/\\-]{4,}|[\\p{N}][\\p{N}\\s.\\-]*", "＊");
-        return safe.substring(0, safe.offsetByCodePoints(0, Math.min(200, safe.codePointCount(0, safe.length()))));
+        if (text == null) return "";
+        var features = new LinkedHashSet<String>();
+        var matches = STUDY_FEATURE.matcher(text);
+        // 优先匹配完整否定短语。遇到比较、双重否定等歧义语境时舍弃该特征。
+        int previous = 0;
+        while (matches.find()) {
+            var prefix = text.substring(previous, matches.start()).replace("非常", "");
+            previous = matches.end();
+            if (prefix.matches("(?s).*[不没未无非][^，。！？；、,;!?\n]*")) continue;
+            // 后置否定只影响当前特征，不把原句或修饰语传给模型。
+            var tail = text.substring(previous, Math.min(text.length(), previous + 12)).stripLeading();
+            if (tail.matches("(?s)^(倒是|是|倒|根本)?(谈不上|不可能|假的|不存在|并没有).*")) continue;
+            var feature = matches.group();
+            if (feature.equals("不太冷") || feature.equals("不太热")) continue;
+            features.add(switch (feature) {
+                case "不够安静", "不太安静" -> "不安静";
+                case "不拥挤" -> "人少";
+                case "非常吵" -> "嘈杂";
+                case "网络稳定性很差", "网络稳定性差", "网络不稳定" -> "网络差";
+                default -> feature;
+            });
+        }
+        return String.join("，", features);
     }
 
     StudyPreferenceProfile decode(String content, List<InputReview> reviews) throws IOException {
