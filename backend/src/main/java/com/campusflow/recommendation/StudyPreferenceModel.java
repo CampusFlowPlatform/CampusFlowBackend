@@ -37,6 +37,30 @@ public class StudyPreferenceModel {
         不添加解释、Markdown、教室ID、地址或任何实时数据。
         """;
     private static final int MAX_OUTPUT_LENGTH = 8192;
+    @Value("${campusflow.study-profile.allowed-users:}")
+    private Set<Long> allowedUsers = Set.of();
+    @Value("${campusflow.study-profile.timeout:PT15S}")
+    private Duration timeout = Duration.ofSeconds(15);
+    @Value("${campusflow.study-profile.daily-limit:50}")
+    private int dailyLimit = 50;
+    private java.time.LocalDate budgetDate;
+    private int calls;
+
+    public Set<Long> allowedUsers() {
+        return enabled() ? allowedUsers : Set.of();
+    }
+
+    // 单实例 UTC 日额度，失败请求也计费。服务商侧另设硬上限。
+    private synchronized void reserve() throws IOException {
+        var today = java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        if (!today.equals(budgetDate)) {
+            budgetDate = today;
+            calls = 0;
+        }
+        if (calls >= dailyLimit) throw new IOException("画像调用额度已用完");
+        calls++;
+    }
+
     private final ObjectMapper json;
     private final URI endpoint;
     private final String model;
@@ -58,24 +82,33 @@ public class StudyPreferenceModel {
     }
 
     boolean enabled() {
-        return endpoint != null;
+        return endpoint != null && (!token.isEmpty() || "http".equals(endpoint.getScheme()));
     }
 
     StudyPreferenceProfile infer(List<InputReview> reviews) throws IOException, InterruptedException {
         if (reviews.isEmpty()) return StudyPreferenceProfile.EMPTY;
+        if (!enabled()) throw new IOException("画像服务未配置");
+        reserve();
 
         var input = new ArrayList<Map<String, Object>>(reviews.size());
         for (int index = 0; index < reviews.size(); index++) {
             var review = reviews.get(index);
             // 只提交模型分析所需的评分、文字和临时序号。永久账号与评价 ID 留在 CampusFlow。
             input.add(Map.of("index", index + 1, "environment_score", review.environmentScore(),
-                "facility_score", review.facilityScore(), "content", review.content()));
+                "facility_score", review.facilityScore(), "content", sanitize(review.content())));
         }
         var messages = List.of(Map.of("role", "system", "content", INSTRUCTIONS),
             Map.of("role", "user", "content", json.writeValueAsString(Map.of("reviews", input))));
-        var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(15))
+        var payload = new java.util.HashMap<String, Object>();
+        payload.put("model", model);
+        payload.put("messages", messages);
+        payload.put("response_format", Map.of("type", "json_object"));
+        payload.put("max_tokens", 768);
+        if ("api.deepseek.com".equals(endpoint.getHost())) payload.put("thinking", Map.of("type", "disabled"));
+        if (endpoint.getHost().startsWith("dashscope")) payload.put("enable_thinking", false);
+        var request = HttpRequest.newBuilder(endpoint).timeout(timeout)
             .header("Content-Type", "application/json; charset=utf-8")
-            .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(Map.of("model", model, "messages", messages))));
+            .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload)));
         if (!token.isEmpty()) request.header("Authorization", "Bearer " + token);
         var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != 200) throw new IOException("模型服务返回 HTTP " + response.statusCode());
@@ -83,12 +116,19 @@ public class StudyPreferenceModel {
         return decode(content, reviews);
     }
 
+    // 先去掉凭据、联系方式、位置等敏感片段，再限制单条输入长度。
+    static String sanitize(String text) {
+        var safe = text.replaceAll("(?i)(账号|学号|密码|微信|电话|姓名|地址|位置|设备|经纬度|邮箱|token|password)[^，。；,;\\n]*", "＊")
+            .replaceAll("[a-zA-Z0-9_.@:+%/\\-]{4,}|[\\p{N}][\\p{N}\\s.\\-]*", "＊");
+        return safe.substring(0, safe.offsetByCodePoints(0, Math.min(200, safe.codePointCount(0, safe.length()))));
+    }
+
     StudyPreferenceProfile decode(String content, List<InputReview> reviews) throws IOException {
         if (content.isBlank() || content.length() > MAX_OUTPUT_LENGTH) throw invalidProfile();
-        var root = json.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        var root = json.reader().with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION).with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .readTree(content);
         var items = root.path("preferences");
-        if (!items.isArray() || items.size() > Aspect.values().length) throw invalidProfile();
+        if (root.size() != 1 || !items.isArray() || items.size() > Aspect.values().length) throw invalidProfile();
         var preferences = new ArrayList<Preference>();
         var seen = EnumSet.noneOf(Aspect.class);
         for (var item : items) {
@@ -96,7 +136,7 @@ public class StudyPreferenceModel {
             var direction = parseEnum(Direction.class, item.path("direction"));
             var strength = item.path("strength");
             var references = item.path("evidence");
-            if (!seen.add(aspect) || !strength.isInt() || strength.intValue() < 1 || strength.intValue() > 5
+            if (item.size() != 4 || !seen.add(aspect) || !strength.isInt() || strength.intValue() < 1 || strength.intValue() > 5
                 || !references.isArray() || references.isEmpty() || references.size() > 3
                 || ((aspect == Aspect.COLD || aspect == Aspect.HEAT) && direction != Direction.AVOID)) {
                 throw invalidProfile();
@@ -108,7 +148,7 @@ public class StudyPreferenceModel {
                     throw invalidProfile();
                 }
                 var review = reviews.get(reference.intValue() - 1);
-                evidence.add(review.id());
+                if (!evidence.add(review.id())) throw invalidProfile();
                 lowScore |= scoreFor(aspect, review) <= 2;
             }
             int weight = direction == Direction.AVOID && !lowScore ? Math.min(strength.intValue(), 2) : strength.intValue();

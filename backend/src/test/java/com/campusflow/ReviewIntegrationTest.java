@@ -23,6 +23,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @Transactional
 class ReviewIntegrationTest {
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.campusflow.recommendation.StudyPreferenceModel model;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
@@ -127,6 +129,8 @@ class ReviewIntegrationTest {
         jdbc.update("UPDATE user_study_profile SET profile_json = ?, next_attempt_at = NULL WHERE user_id = ?",
             profile, review.get("userId").asLong());
 
+        mvc.perform(get(path).session(user)).andExpect(status().isOk()).andExpect(jsonPath("preferences").isEmpty());
+        org.mockito.Mockito.when(model.allowedUsers()).thenReturn(java.util.Set.of(review.get("userId").asLong()));
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
         mvc.perform(get(path).session(login("data_admin"))).andExpect(status().isForbidden());
         mvc.perform(get(path).session(other)).andExpect(status().isOk()).andExpect(jsonPath("preferences").isEmpty());

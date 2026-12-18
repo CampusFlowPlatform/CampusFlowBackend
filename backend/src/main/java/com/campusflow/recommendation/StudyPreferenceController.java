@@ -10,13 +10,17 @@ public class StudyPreferenceController {
     private final StudyPreferenceStore store;
     private final AccountService accounts;
 
-    public StudyPreferenceController(StudyPreferenceStore store, AccountService accounts) {
+    private final StudyPreferenceModel model;
+
+    public StudyPreferenceController(StudyPreferenceStore store, AccountService accounts, StudyPreferenceModel model) {
+        this.model = model;
         this.store = store;
         this.accounts = accounts;
     }
 
     @GetMapping("/api/user/recommendation-profile")
     StudyPreferenceProfile current(Authentication auth) {
-        return store.current(accounts.current(auth.getName()).id);
+        long id = accounts.current(auth.getName()).id;
+        return model.allowedUsers().contains(id) ? store.current(id) : StudyPreferenceProfile.EMPTY;
     }
 }

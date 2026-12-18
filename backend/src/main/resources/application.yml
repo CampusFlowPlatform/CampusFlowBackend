@@ -26,9 +26,12 @@ mybatis-plus:
 campusflow:
   study-profile:
     enabled: ${CF_STUDY_PROFILE_ENABLED:false}
-    endpoint: ${CF_STUDY_PROFILE_ENDPOINT:}
-    model: ${CF_STUDY_PROFILE_MODEL:}
+    endpoint: ${CF_STUDY_PROFILE_ENDPOINT:https://api.deepseek.com/chat/completions}
+    model: ${CF_STUDY_PROFILE_MODEL:deepseek-flash}
     api-key: ${CF_STUDY_PROFILE_API_KEY:}
+    allowed-users: ${CF_STUDY_PROFILE_ALLOWED_USERS:}
+    timeout: ${CF_STUDY_PROFILE_TIMEOUT:PT15S}
+    daily-limit: ${CF_STUDY_PROFILE_DAILY_LIMIT:50}
     refresh-interval: ${CF_STUDY_PROFILE_INTERVAL:PT15M}
   checkin:
     # 兼容旧配置，仅首次导入数据库；日常绑定由数据管理员在设备管理页面维护。

@@ -24,9 +24,9 @@ public class StudyPreferenceScheduler {
     }
 
     @Scheduled(fixedDelayString = "${campusflow.study-profile.refresh-interval}")
-    public void refresh() {
+    public synchronized void refresh() {
         if (!model.enabled()) return;
-        for (var job : store.pending(BATCH_SIZE)) {
+        for (var job : store.pending(BATCH_SIZE, model.allowedUsers())) {
             var token = UUID.randomUUID().toString();
             if (!store.claim(job, token, LEASE)) continue;
             try {

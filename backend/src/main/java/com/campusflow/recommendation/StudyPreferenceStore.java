@@ -42,13 +42,19 @@ public class StudyPreferenceStore {
     }
 
     List<Job> pending(int limit) {
+        return pending(limit, null);
+    }
+
+    List<Job> pending(int limit, java.util.Set<Long> allowed) {
+        if (allowed != null && allowed.isEmpty()) return List.of();
         var now = now();
+        var filter = allowed == null ? "" : " AND p.user_id IN (" +
+            allowed.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(",")) + ")";
         return jdbc.query("""
             SELECT p.user_id, p.revision FROM user_study_profile p JOIN sys_user u ON u.id = p.user_id
             WHERE p.next_attempt_at <= ? AND (p.lease_until IS NULL OR p.lease_until <= ?)
                 AND u.enabled = TRUE AND u.role = 'USER'
-            ORDER BY p.next_attempt_at, p.user_id LIMIT ?
-            """, (row, index) -> new Job(row.getLong(1), row.getLong(2)), now, now, limit);
+            """ + filter + " ORDER BY p.next_attempt_at, p.user_id LIMIT ?", (row, index) -> new Job(row.getLong(1), row.getLong(2)), now, now, limit);
     }
 
     boolean claim(Job job, String token, Duration lease) {
@@ -61,7 +67,7 @@ public class StudyPreferenceStore {
     }
 
     List<InputReview> history(long userId) {
-        return jdbc.query("""
+        var reviews = jdbc.query("""
             SELECT r.id, r.environment_score, r.facility_score, r.content
             FROM space_review r JOIN sys_user u ON u.id = r.user_id
             WHERE r.user_id = ? AND r.status <> 'WITHDRAWN' AND TRIM(r.content) <> ''
@@ -69,6 +75,9 @@ public class StudyPreferenceStore {
             ORDER BY r.updated_at DESC, r.id DESC LIMIT ?
             """, (row, index) -> new InputReview(row.getLong(1), row.getInt(2), row.getInt(3), row.getString(4)),
             userId, REVIEW_LIMIT);
+        var seen = new java.util.HashSet<List<Object>>();
+        return reviews.stream().filter(row -> seen.add(List.of(row.environmentScore(), row.facilityScore(),
+            row.content().strip()))).toList();
     }
 
     void complete(Job job, String token, StudyPreferenceProfile profile) throws JsonProcessingException {
